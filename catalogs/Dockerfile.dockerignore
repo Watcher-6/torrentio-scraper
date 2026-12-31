@@ -1,2 +1,39 @@
-**/target
+# Contexte de build = ./catalogs. Même rôle que côté addon, sans la ligne
+# static/ qui n'existe pas ici. Ne jamais exclure : Cargo.toml, rust-toolchain.toml,
+# src/ ni docker-entrypoint.sh.
+
+target/
+**/target/
+
 .git
+.gitignore
+.dockerignore
+Dockerfile.dockerignore
+
+# Secrets et config locale
+.env
+.env.*
+!.env.example
+docker-compose*.yml
+
+# Docs, CI
+**/*.md
+.github/
+
+# Éditeurs / OS
+.vscode/
+.idea/
+.fleet/
+*.iml
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Journaux et artefacts divers
+*.log
+logs/
+*.profraw
+perf.data*
