@@ -1,5 +1,16 @@
 name: torrentio
 
+# =============================================================================
+# Déploiement auto-hébergé du fork Watcher-6/torrentio-scraper.
+#
+# Prérequis, à la racine du clone :
+#   cp .env.example .env  puis renseigner POSTGRES_PASSWORD et METRICS_PASSWORD
+#   deploy/postgres/001_schema.sql présent (Postgres l'exécute au 1er volume)
+#
+# Ports : liés à 127.0.0.1 volontairement. Le reverse proxy (Caddy, Traefik,
+# nginx) joint les conteneurs par le réseau `backend` ou via ces ports locaux.
+# =============================================================================
+
 x-logging: &default-logging
   driver: json-file
   options:
@@ -9,6 +20,14 @@ x-logging: &default-logging
 x-app-base: &app-base
   restart: unless-stopped
   logging: *default-logging
+  stop_grace_period: 30s
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
   depends_on:
     postgres:
       condition: service_healthy
@@ -69,39 +88,46 @@ services:
     <<: *app-base
     build:
       context: ./addon
+      dockerfile: Dockerfile
     environment:
       PORT: 7000
       HOST: 0.0.0.0
+      STATIC_DIR: static
       DB_HOST: postgres
+      DB_PORT: 5432
       DATABASE_URI: postgres://torrentio:${POSTGRES_PASSWORD}@postgres:5432/torrentio
       MONGODB_URI: mongodb://mongo:27017
       MONGODB_DATABASE: torrentio_cache
       REDIS_URL: redis://redis:6379
+      TORBOX_API_URL: ${TORBOX_API_URL:-}
+      HIGHWAY_API_BASE: ${HIGHWAY_API_BASE:-}
       METRICS_USER: ${METRICS_USER:-metrics}
       METRICS_PASSWORD: ${METRICS_PASSWORD:?definis METRICS_PASSWORD dans .env}
       RUST_LOG: ${RUST_LOG:-info}
     ports:
-      - "${ADDON_PORT:-7000}:7000"
+      - "127.0.0.1:${ADDON_PORT:-7000}:7000"
     networks: [backend]
 
   catalogs:
     <<: *app-base
     build:
       context: ./catalogs
+      dockerfile: Dockerfile
     environment:
-      PORT: 7001
+      # Pas de PORT : le binaire écoute sur 7000, l'image l'expose, le mapping suit.
       HOST: 0.0.0.0
       DB_HOST: postgres
+      DB_PORT: 5432
       DATABASE_URI: postgres://torrentio:${POSTGRES_PASSWORD}@postgres:5432/torrentio
       MONGODB_URI: mongodb://mongo:27017
-      MONGODB_DATABASE: torrentio_cache
+      MONGODB_DATABASE: torrentio_catalogs
       REDIS_URL: redis://redis:6379
       TMDB_API_KEY: ${TMDB_API_KEY:-}
       METRICS_USER: ${METRICS_USER:-metrics}
       METRICS_PASSWORD: ${METRICS_PASSWORD:?definis METRICS_PASSWORD dans .env}
       RUST_LOG: ${RUST_LOG:-info}
     ports:
-      - "${CATALOGS_PORT:-7001}:7001"
+      - "127.0.0.1:${CATALOGS_PORT:-7001}:7000"
     networks: [backend]
 
 volumes:
