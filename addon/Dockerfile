@@ -1,35 +1,45 @@
-FROM --platform=$BUILDPLATFORM rust:1-alpine AS chef
-ARG TARGETARCH
-RUN apk add --no-cache musl-dev build-base cmake zig
-RUN cargo install --locked cargo-zigbuild cargo-chef
-RUN case "$TARGETARCH" in \
-      amd64) echo x86_64-unknown-linux-musl ;; \
-      arm64) echo aarch64-unknown-linux-musl ;; \
-      *) echo "unsupported architecture $TARGETARCH" >&2; exit 1 ;; \
-    esac > /rust-target
+# syntax=docker/dockerfile:1.7
+
+# ---------- build ----------
+FROM rust:1-alpine AS build
+
+RUN apk add --no-cache musl-dev build-base cmake perl
+
 WORKDIR /src
 
-FROM chef AS planner
-COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
-COPY crates crates
-RUN cargo chef prepare --recipe-path recipe.json
-
-FROM chef AS build
+# Le toolchain épinglé par rust-toolchain.toml est installé par rustup ici.
 COPY rust-toolchain.toml ./
-COPY --from=planner /src/recipe.json recipe.json
-RUN rustup target add "$(cat /rust-target)" \
-    && cargo chef cook --release --zigbuild --locked --target "$(cat /rust-target)" --recipe-path recipe.json -p torrentio-addon
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
-RUN cargo zigbuild --release --locked --target "$(cat /rust-target)" -p torrentio-addon \
-    && cp "target/$(cat /rust-target)/release/torrentio-addon" /torrentio-addon
 
+RUN cargo build --release --locked -p torrentio-addon \
+ && strip target/release/torrentio-addon
+
+# ---------- runtime ----------
 FROM alpine:3
-RUN apk add --no-cache ca-certificates
+
+RUN apk add --no-cache ca-certificates tzdata \
+ && addgroup -g 10001 -S app \
+ && adduser -u 10001 -S -G app app
+
 WORKDIR /home/app
-ENV MIMALLOC_ALLOW_THP=0
-COPY --from=build /torrentio-addon /usr/local/bin/torrentio-addon
-COPY static static
-COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+
+ENV MIMALLOC_ALLOW_THP=0 \
+    PORT=7000 \
+    HOST=0.0.0.0 \
+    STATIC_DIR=static
+
+COPY --from=build --chown=app:app /src/target/release/torrentio-addon /usr/local/bin/torrentio-addon
+COPY --chown=app:app static static
+COPY --chown=app:app docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+
+USER app
+
+EXPOSE 7000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD wget -q --spider "http://127.0.0.1:${PORT}/manifest.json" || exit 1
+
 ENTRYPOINT ["docker-entrypoint.sh"]
